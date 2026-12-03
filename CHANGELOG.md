@@ -1,5 +1,29 @@
 # Changelog
 
+## VideoFormatProbe 1.1.1 — 2026-12-03
+
+- **点卡片不再先弹空白页**：宿主按 `has_page` 决定点击去向（`has_page ? 打开数据页 : 打开配置页`）。
+  旧版 `get_page()` 写成 `return []`，宿主的 `ObjectUtils.check_method` 认为「方法已实现」→ `has_page=True`
+  → 打开一个空数据页，用户还得再点右下角「设置」。现按官方插件（`AutoDiagnosis` / `HistoryClear`）写法，
+  `get_page()` 改为只含占位语句，`has_page=False`，点卡片直接进配置页。
+- **「进入项目主页」跳到正确仓库**：宿主取 `repo_url`，为空时回退 `author_url`。本插件 `repo_url`
+  由来源绑定注入，未绑定时为 `None`；旧版 `author_url` 是个人主页 `https://github.com/WilsonBryanz`，所以跳错。
+  现改为仓库地址 `https://github.com/WilsonBryanz/MoviePilot-Plugins`，两条路径都指向正确项目
+  （与同为自建市场的第三方插件 `Fnmvscheduler` 写法一致）。
+- 版本号 1.1.0 → 1.1.1；事件契约、配置项、整理行为均无变化。
+
+## TransferGuard 1.1.1 — 2026-12-03
+
+- **点卡片不再先弹空白页**：宿主按 `has_page` 决定点击去向（`has_page ? 打开数据页 : 打开配置页`）。
+  旧版 `get_page()` 写成 `return []`，宿主的 `ObjectUtils.check_method` 认为「方法已实现」→ `has_page=True`
+  → 打开一个空数据页，用户还得再点右下角「设置」。现按官方插件（`AutoDiagnosis` / `HistoryClear`）写法，
+  `get_page()` 改为只含占位语句，`has_page=False`，点卡片直接进配置页。
+- **「进入项目主页」跳到正确仓库**：宿主取 `repo_url`，为空时回退 `author_url`。本插件 `repo_url`
+  由来源绑定注入，未绑定时为 `None`；旧版 `author_url` 是个人主页 `https://github.com/WilsonBryanz`，所以跳错。
+  现改为仓库地址 `https://github.com/WilsonBryanz/MoviePilot-Plugins`，两条路径都指向正确项目
+  （与同为自建市场的第三方插件 `Fnmvscheduler` 写法一致）。
+- 版本号 1.1.0 → 1.1.1；事件契约、配置项、整理行为均无变化。
+
 ## 仓库首次公开（v1.1.0）
 
 - 许可证采用 **GPL-3.0-only**：插件以 `from app.plugins import _PluginBase` 在主程序进程内运行，与 GPL-3.0 的 MoviePilot 构成单一组合作品。

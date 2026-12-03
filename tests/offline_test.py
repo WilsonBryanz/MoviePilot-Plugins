@@ -309,6 +309,37 @@ def main():
     eventmanager.send_event(ChainEventType.TransferOverwriteCheck, ed)
     results.append(("TG 同集不插手", ed.overwrite is None, str(ed.overwrite)))
 
+    # ---------------- 交互入口（点卡片去哪里 / 项目主页跳哪）
+    # 宿主判定规则（app/foundation/reflection.py: ObjectUtils.check_method）：
+    # 解析方法体 AST，体全部是占位语句（文档字符串 / pass / ...）时视为「未实现」→ has_page=False
+    # → 前端 ta() 走 Hn() 打开配置页；否则走 zn() 打开数据页（我们的页是空的，就成空白页）。
+    # 这里用同样的 AST 规则复现，避免改回 return [] 又被判成 has_page=True。
+    import ast
+    import inspect
+    import textwrap
+
+    REPO_URL = "https://github.com/WilsonBryanz/MoviePilot-Plugins"
+
+    def _is_placeholder_stmt(stmt) -> bool:
+        if isinstance(stmt, ast.Pass):
+            return True
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
+            return isinstance(stmt.value.value, (str, type(Ellipsis)))
+        return False
+
+    def _hook_is_placeholder(fn) -> bool:
+        tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+        node = tree.body[0]
+        return bool(node.body) and all(_is_placeholder_stmt(st) for st in node.body)
+
+    for _name, _cls in (("VFP", VFP), ("TG", TG)):
+        _fn = getattr(_cls, "get_page", None)
+        _ok = _fn is not None and _hook_is_placeholder(_fn)
+        results.append((_name + " has_page=False（点卡片直接进配置页）", _ok,
+                        "get_page 为占位" if _ok else "get_page 有实现 → 会先弹空数据页"))
+        _au = getattr(_cls, "author_url", "")
+        results.append((_name + " 项目主页指向仓库", _au == REPO_URL, str(_au)))
+
     # ---------------- 结果
     print("\n" + "=" * 60)
     passed = 0

@@ -36,11 +36,12 @@ class VideoFormatProbe(_PluginBase):
     # 插件图标
     plugin_icon = "https://raw.githubusercontent.com/WilsonBryanz/MoviePilot-Plugins/main/icons/VideoFormatProbe.png"
     # 插件版本
-    plugin_version = "1.1.0"
+    plugin_version = "1.1.1"
     # 插件作者
     plugin_author = "WilsonBryanz"
-    # 作者主页
-    author_url = "https://github.com/WilsonBryanz"
+    # 项目主页：本插件不提供独立数据页，宿主「进入项目主页」菜单在 repo_url 为空时
+    # 回退到本字段。填仓库地址才能跳到正确的 GitHub 项目，个人主页会跳错。
+    author_url = "https://github.com/WilsonBryanz/MoviePilot-Plugins"
     # 插件配置项ID前缀
     plugin_config_prefix = "videoformatprobe_"
     # 可使用的用户级别
@@ -190,8 +191,15 @@ class VideoFormatProbe(_PluginBase):
         ], {"enabled": False, "timeout": 20, "overwrite_existing": False,
             "ffprobe_path": "ffprobe", "cache_size": 512}
 
-    def get_page(self) -> List[dict]:
-        return []
+    def get_page(self) -> Optional[List[dict]]:
+        """
+        不提供数据详情页。
+
+        函数体保持占位（仅文档字符串 + pass），宿主的 ObjectUtils.check_method
+        会据此判定 has_page=False，点击插件卡片直接进入配置页，
+        而不是先弹出一个空的数据页再让用户点右下角「设置」。
+        """
+        pass
 
     def stop_service(self):
         self._enabled = False

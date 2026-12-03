@@ -74,9 +74,11 @@ class TransferGuard(_PluginBase):
     plugin_name = "整理守卫"
     plugin_desc = "整理剧集出现一季只入库一集、集号缺失或跨集同名覆盖时安装：补全集号并在覆盖前拦截跨集覆盖，不改不删源文件。"
     plugin_icon = "https://raw.githubusercontent.com/WilsonBryanz/MoviePilot-Plugins/main/icons/TransferGuard.png"
-    plugin_version = "1.1.0"
+    plugin_version = "1.1.1"
     plugin_author = "WilsonBryanz"
-    author_url = "https://github.com/WilsonBryanz"
+    # 项目主页：本插件不提供独立数据页，宿主「进入项目主页」菜单在 repo_url 为空时
+    # 回退到本字段。填仓库地址才能跳到正确的 GitHub 项目，个人主页会跳错。
+    author_url = "https://github.com/WilsonBryanz/MoviePilot-Plugins"
     plugin_config_prefix = "transferguard_"
     auth_level = 1
 
@@ -118,8 +120,15 @@ class TransferGuard(_PluginBase):
     def get_api(self) -> List[Dict[str, Any]]:
         return []
 
-    def get_page(self) -> List[dict]:
-        return []
+    def get_page(self) -> Optional[List[dict]]:
+        """
+        不提供数据详情页。
+
+        函数体保持占位（仅文档字符串 + pass），宿主的 ObjectUtils.check_method
+        会据此判定 has_page=False，点击插件卡片直接进入配置页，
+        而不是先弹出一个空的数据页再让用户点右下角「设置」。
+        """
+        pass
 
     def stop_service(self):
         self._enabled = False
