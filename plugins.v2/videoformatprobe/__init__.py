@@ -13,6 +13,12 @@ from app.sdk.logging import logger
 # ffprobe 结果缓存上限（按路径缓存，防止长期运行内存无界增长）
 _CACHE_MAX = 2048
 
+# 源路径是目录时（BDMV、一集一个文件夹），在目录里找视频文件的边界
+_VIDEO_EXTS = (".mkv", ".mp4", ".ts", ".m2ts", ".m2t", ".avi", ".mov",
+               ".wmv", ".flv", ".webm", ".mpg", ".mpeg", ".rmvb", ".vob")
+_DIR_MAX_DEPTH = 3
+_DIR_MAX_ENTRIES = 500
+
 
 class VideoFormatProbe(_PluginBase):
     """
@@ -36,7 +42,7 @@ class VideoFormatProbe(_PluginBase):
     # 插件图标
     plugin_icon = "https://raw.githubusercontent.com/WilsonBryanz/MoviePilot-Plugins/main/icons/VideoFormatProbe.png"
     # 插件版本
-    plugin_version = "1.1.1"
+    plugin_version = "1.2.0"
     # 插件作者
     plugin_author = "WilsonBryanz"
     # 项目主页：本插件不提供独立数据页，宿主「进入项目主页」菜单在 repo_url 为空时
@@ -234,7 +240,14 @@ class VideoFormatProbe(_PluginBase):
             if not source_path:
                 return
 
-            pix = self._probe_resolution(str(source_path))
+            # 目录型源（整季文件夹 / BDMV）先在目录里定位唯一视频，定位不到就放行：
+            # 多集的目录无法用一个分辨率代表整体，宁可不写也不写错
+            probe_target = self._resolve_probe_target(str(source_path))
+            if not probe_target:
+                logger.debug(f"分辨率探测：源目录内没有唯一视频，跳过: {source_path}")
+                return
+
+            pix = self._probe_resolution(probe_target)
             if not pix or pix == existing:
                 return
 
@@ -245,6 +258,62 @@ class VideoFormatProbe(_PluginBase):
             logger.error(f"分辨率探测插件处理失败（已放行原流程）: {type(e).__name__}: {e}")
 
     # ---------------------------------------------------------------- 探测
+
+    @staticmethod
+    def _resolve_probe_target(path: str) -> Optional[str]:
+        """
+        把「源路径」解析成真正能喂给 ffprobe 的文件。
+
+        普通文件直接返回；源是目录时（整季文件夹、一集一个文件夹、BDMV 蓝光结构）
+        在有限深度内找视频文件：
+          · BDMV/STREAM 下有多个 m2ts（蓝光正片 + 花絮）时取体积最大的那个
+          · 其它情况下只有「恰好一个视频文件」才返回，多个则返回 None
+        宁可跳过，也不拿某一集的分辨率代表整季。
+        """
+        if not path:
+            return None
+        try:
+            if not os.path.isdir(path):
+                return path
+
+            # 蓝光目录：STREAM 里只有一个/多个 m2ts
+            stream_dir = os.path.join(path, "BDMV", "STREAM")
+            if os.path.isdir(stream_dir):
+                best, best_size = None, -1
+                for entry in os.scandir(stream_dir):
+                    if entry.is_file() and entry.name.lower().endswith((".m2ts", ".m2t")):
+                        size = entry.stat().st_size
+                        if size > best_size:
+                            best, best_size = entry.path, size
+                return best
+
+            found: List[str] = []
+            seen = 0
+            stack = [(path, 0)]
+            while stack:
+                current, depth = stack.pop()
+                try:
+                    entries = list(os.scandir(current))
+                except OSError:
+                    continue
+                for entry in entries:
+                    seen += 1
+                    if seen > _DIR_MAX_ENTRIES:
+                        return None
+                    try:
+                        if entry.is_dir():
+                            if depth + 1 <= _DIR_MAX_DEPTH:
+                                stack.append((entry.path, depth + 1))
+                        elif entry.is_file() and entry.name.lower().endswith(_VIDEO_EXTS):
+                            found.append(entry.path)
+                            if len(found) > 1:
+                                return None
+                    except OSError:
+                        continue
+            return found[0] if len(found) == 1 else None
+        except Exception as e:
+            logger.debug(f"解析探测目标失败: {type(e).__name__}: {e}")
+            return None
 
     def _probe_resolution(self, path: str) -> Optional[str]:
         """用 ffprobe 读宽高，返回 2160p/1080p/720p/480p，失败返回 None"""

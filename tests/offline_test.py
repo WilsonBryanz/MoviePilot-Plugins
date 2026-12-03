@@ -245,6 +245,33 @@ def main():
     q.init_plugin(config={"enabled": True})
     results.append(("VFP cache_size 缺省", q._cache_size == 512, "%s (期望 512)" % q._cache_size))
 
+    # 目录型源：整季文件夹 / 一集一个文件夹 / BDMV 蓝光结构
+    ep_dir = os.path.join(tmp, "EpFolder")
+    make_video(os.path.join(ep_dir, "Show.S01E01.mkv"), 3840, 2160)
+    rd = {"title": "测试剧", "videoFormat": "", "fileExt": ".mkv"}
+    ed = TransferRenameBuildEventData(template_string="x", rename_dict=rd, source_path=ep_dir)
+    eventmanager.send_event(ChainEventType.TransferRenameBuild, ed)
+    results.append(("VFP 单集目录取目录内视频", ed.rename_dict.get("videoFormat") == "2160p",
+                    repr(ed.rename_dict.get("videoFormat"))))
+
+    pack = os.path.join(tmp, "SeasonPack")
+    make_video(os.path.join(pack, "Show.S01E01.mkv"), 1920, 1080)
+    make_video(os.path.join(pack, "Show.S01E02.mkv"), 1920, 1080)
+    rd = {"title": "测试剧", "videoFormat": "", "fileExt": ".mkv"}
+    ed = TransferRenameBuildEventData(template_string="x", rename_dict=rd, source_path=pack)
+    eventmanager.send_event(ChainEventType.TransferRenameBuild, ed)
+    results.append(("VFP 整季多集目录跳过", ed.rename_dict.get("videoFormat") == "",
+                    repr(ed.rename_dict.get("videoFormat"))))
+
+    bdmv = os.path.join(tmp, "BDMV")
+    make_video(os.path.join(bdmv, "BDMV", "STREAM", "00001.m2ts"), 1280, 720)
+    make_video(os.path.join(bdmv, "BDMV", "STREAM", "00002.m2ts"), 1920, 1080)
+    rd = {"title": "测试片", "videoFormat": "", "fileExt": ".mkv"}
+    ed = TransferRenameBuildEventData(template_string="x", rename_dict=rd, source_path=bdmv)
+    eventmanager.send_event(ChainEventType.TransferRenameBuild, ed)
+    results.append(("VFP BDMV 取最大 m2ts", ed.rename_dict.get("videoFormat") == "1080p",
+                    repr(ed.rename_dict.get("videoFormat"))))
+
     # ---------------- TransferGuard
     TG = load_plugin("transferguard", "TransferGuard")
     _tg_mod = sys.modules["plug_transferguard"]
@@ -308,6 +335,48 @@ def main():
                                          target_path="/lib/剧.S01E05.720p.mkv")
     eventmanager.send_event(ChainEventType.TransferOverwriteCheck, ed)
     results.append(("TG 同集不插手", ed.overwrite is None, str(ed.overwrite)))
+
+    # 7) 季集格式覆盖度：中英文常见写法都要认得，电影不能被误判
+    episode_cases = [
+        ("S01E01", "Show.S01E01.mkv", (1, 1)),
+        ("S02E05", "Show.S02E05.1080p.mkv", (2, 5)),
+        ("S01E01E02 多集", "Show.S01E01E02.mkv", (1, 1)),
+        ("S01E01-E02 多集", "Show.S01E01-E02.mkv", (1, 1)),
+        ("第1季第1集", "庆余年.第1季第1集.mkv", (1, 1)),
+        ("第2季第5集", "庆余年.第2季第5集.mkv", (2, 5)),
+        ("第2季.第5集", "庆余年.第2季.第5集.mkv", (2, 5)),
+        ("第二季第五集", "庆余年.第二季.第五集.mkv", (2, 5)),
+        ("第一季第一集", "庆余年.第一季.第一集.mkv", (1, 1)),
+        ("第十集", "庆余年.第十集.mkv", (1, 10)),
+        ("第二十三集", "庆余年.第二十三集.mkv", (1, 23)),
+        ("第5-6集", "庆余年.第5-6集.mkv", (1, 5)),
+        ("1x05", "Show.1x05.mkv", (1, 5)),
+        ("12x08", "Show.12x08.mkv", (12, 8)),
+        ("Season 2 Episode 5", "Show.Season.2.Episode.5.mkv", (2, 5)),
+        ("S02EP05", "Show.S02EP05.mkv", (2, 5)),
+        ("S02.E05", "Show.S02.E05.mkv", (2, 5)),
+        ("EP05", "Show.EP05.mkv", (1, 5)),
+        ("E05", "Show.E05.mkv", (1, 5)),
+        ("[05]", "[Group] Show [05].mkv", (1, 5)),
+        ("- 05", "Show - 05.mkv", (1, 5)),
+    ]
+    for label, name, want in episode_cases:
+        s_, e_, _ = g.parse_episode(name)
+        results.append(("TG 季集识别 " + label, (s_, e_) == want,
+                        "(%s,%s) 期望 %s" % (s_, e_, want)))
+
+    movie_cases = ["Interstellar.2014.2160p.mkv", "流浪地球2.2023.mkv", "1917.2019.mkv",
+                   "Blade.Runner.2049.2017.mkv", "Some.Movie.2023.1080p.x265.mkv"]
+    for name in movie_cases:
+        s_, e_, _ = g.parse_episode(name)
+        results.append(("TG 电影不误判 " + name, e_ is None, "(%s,%s)" % (s_, e_)))
+
+    # 8) 跨季同集号必须拦：以前「第2季第5集」的季号会丢成 1，导致误放行
+    ed = TransferOverwriteCheckEventData(fileitem=FileItem("/dl/剧.第2季第5集.mkv"),
+                                         target_item=FileItem("/lib/剧/Season 1/剧.S01E05.mkv"),
+                                         target_path="/lib/剧/Season 1/剧.S01E05.mkv")
+    eventmanager.send_event(ChainEventType.TransferOverwriteCheck, ed)
+    results.append(("TG 跨季同集号拦截(中文季集)", ed.overwrite is False, str(ed.reason)))
 
     # ---------------- 交互入口（点卡片去哪里 / 项目主页跳哪）
     # 宿主判定规则（app/foundation/reflection.py: ObjectUtils.check_method）：

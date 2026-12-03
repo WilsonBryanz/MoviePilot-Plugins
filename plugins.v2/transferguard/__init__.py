@@ -19,16 +19,34 @@ from app.sdk.logging import logger
 _YEAR_MIN = 1900
 _YEAR_MAX = 2099
 
+# 中文数字 → 阿拉伯数字：中文命名里「第二季第五集」「第十集」很常见
+_CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3,
+              "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_CN_UNITS = {"十": 10, "百": 100, "千": 1000}
+# 季/集字段允许的写法：阿拉伯数字（含全角）或中文数字
+_NUM = r"[0-9０-９]{1,4}|[零〇一二两三四五六七八九十百千]{1,4}"
+
 DEFAULT_EPISODE_PATTERNS = [
+    # 中文「第N季第M集」必须排在「第n集」之前，否则季号会被丢成 1
+    {"name": "第n季第m集", "regex": r"第\s*(%s)\s*季[^0-9０-９第]{0,6}第\s*(%s)\s*[集话話]" % (_NUM, _NUM), "season": 1, "episode": 2},
+    # 多集连写 S01E01E02 / S01E01-E02-E03，必须先于 SxxExx（否则被当成单集）
+    {"name": "SxxExx多集", "regex": r"(?i)\bS(\d{1,2})[ ._-]?E(\d{1,3})(?:[ ._-]?E\d{1,3})+\b", "season": 1, "episode": 2},
     {"name": "SxxExx", "regex": r"(?i)\bS(\d{1,2})[ ._-]?E(\d{1,3})\b", "season": 1, "episode": 2},
     {"name": "SxxExx范围", "regex": r"(?i)\bS(\d{1,2})E(\d{1,3})\s*-\s*E?(\d{1,3})", "season": 1, "episode": 2},
+    # S02EP05 / S02.EP05：E 与集号之间多一个 P，SxxExx 匹配不到
+    {"name": "SxxEPxx", "regex": r"(?i)\bS(\d{1,2})[ ._-]?EP(\d{1,3})\b", "season": 1, "episode": 2},
+    # Season 2 Episode 5 / Season.02.Ep.05
+    {"name": "SeasonXEpisodeY", "regex": r"(?i)\bSeason[\s._-]*(\d{1,2})[\s._-]*(?:Episode|Ep)[\s._-]*(\d{1,3})\b", "season": 1, "episode": 2},
+    # 1x05：前后都要求词边界，避免把 2023x264 这类编码串当成季集
+    {"name": "NxNN", "regex": r"(?i)(?<!\w)(\d{1,2})[xX](\d{1,3})(?!\w)", "season": 1, "episode": 2},
     {"name": "Exx-Exx", "regex": r"(?i)\bEP?(\d{1,3})\s*-\s*EP?(\d{1,3})", "season": 0, "episode": 1},
     {"name": "EPnn", "regex": r"(?i)\bEP(\d{1,3})\b", "season": 0, "episode": 1},
     {"name": "Enn", "regex": r"(?i)(?:^|[\s._-])E(\d{1,3})(?:[\s._\]\[-]|$)", "season": 0, "episode": 1},
     {"name": "方括号集号", "regex": r"\[(\d{1,4})\]", "season": 0, "episode": 1},
     {"name": "连字符集号", "regex": r"\s-\s(\d{1,4})(?:\s|\[|\.|$)", "season": 0, "episode": 1},
-    {"name": "第n集", "regex": r"第\s*(\d{1,4})\s*[集话話]", "season": 0, "episode": 1},
-    {"name": "第n-m集", "regex": r"第\s*(\d{1,4})\s*[-~]\s*(\d{1,4})\s*[集话話]", "season": 0, "episode": 1},
+    # 集数区间要先于「第n集」，否则「第5-6集」只会取到 5 之外还漏判
+    {"name": "第n-m集", "regex": r"第\s*(%s)\s*[-~]\s*(%s)\s*[集话話]" % (_NUM, _NUM), "season": 0, "episode": 1},
+    {"name": "第n集", "regex": r"第\s*(%s)\s*[集话話]" % _NUM, "season": 0, "episode": 1},
 ]
 
 DEFAULT_JUNK_PATTERNS = [
@@ -74,7 +92,7 @@ class TransferGuard(_PluginBase):
     plugin_name = "整理守卫"
     plugin_desc = "整理剧集出现一季只入库一集、集号缺失或跨集同名覆盖时安装：补全集号并在覆盖前拦截跨集覆盖，不改不删源文件。"
     plugin_icon = "https://raw.githubusercontent.com/WilsonBryanz/MoviePilot-Plugins/main/icons/TransferGuard.png"
-    plugin_version = "1.1.1"
+    plugin_version = "1.2.0"
     plugin_author = "WilsonBryanz"
     # 项目主页：本插件不提供独立数据页，宿主「进入项目主页」菜单在 repo_url 为空时
     # 回退到本字段。填仓库地址才能跳到正确的 GitHub 项目，个人主页会跳错。
@@ -276,6 +294,36 @@ class TransferGuard(_PluginBase):
         except Exception:
             return None
 
+    @staticmethod
+    def _to_int(token: Any) -> Optional[int]:
+        """把捕获组转成整数：支持阿拉伯数字、全角数字和中文数字（五 / 十二 / 二十三 / 一百零五）"""
+        if token is None:
+            return None
+        s = str(token).strip()
+        if not s:
+            return None
+        try:
+            return int(s)
+        except (TypeError, ValueError):
+            pass
+        total = 0
+        section = 0
+        last = 0
+        for ch in s:
+            if ch in _CN_DIGITS:
+                last = _CN_DIGITS[ch]
+                section = last
+            elif ch in _CN_UNITS:
+                unit = _CN_UNITS[ch]
+                if last == 0 and unit == 10:
+                    last = 1
+                total += (last or 1) * unit
+                last = 0
+                section = 0
+            else:
+                return None
+        return total + section
+
     def parse_episode(self, name: str) -> Tuple[Optional[int], Optional[int], str]:
         """返回 (season, episode, 命中规则名)；年份不会被当成集号"""
         if not name:
@@ -288,8 +336,8 @@ class TransferGuard(_PluginBase):
             if not m:
                 continue
             try:
-                season = int(m.group(p["season"])) if p["season"] else None
-                episode = int(m.group(p["episode"])) if p["episode"] else None
+                season = self._to_int(m.group(p["season"])) if p["season"] else None
+                episode = self._to_int(m.group(p["episode"])) if p["episode"] else None
             except (IndexError, ValueError, TypeError):
                 continue
             if episode is None:
