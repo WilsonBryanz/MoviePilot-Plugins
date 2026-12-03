@@ -1,0 +1,36 @@
+{
+  "VideoFormatProbe": {
+    "name": "分辨率探测",
+    "description": "文件名不带分辨率、入库后也不带 1080p/2160p 时安装：用 ffprobe 读真实宽高，写入重命名模板的 videoFormat（模板需引用）。",
+    "labels": "整理,工具",
+    "version": "1.1.0",
+    "icon": "https://raw.githubusercontent.com/WilsonBryanz/MoviePilot-Plugins/main/icons/VideoFormatProbe.png",
+    "author": "WilsonBryanz",
+    "level": 1,
+    "v3": true,
+    "release": true,
+    "system_version": ">=3.1.6,<4",
+    "plugin_readme": "https://github.com/WilsonBryanz/MoviePilot-Plugins/blob/main/plugins.v2/videoformatprobe/README.md",
+    "history": {
+      "1.1.0": "改用 transfer.rename.build 只写字段，不再覆盖其它插件的改名结果；新增 ffprobe 路径与缓存条数配置；缓存改为有上限的 LRU",
+      "1.0.0": "首个版本：ffprobe 探测宽高，按宽度判档后注入 videoFormat"
+    }
+  },
+  "TransferGuard": {
+    "name": "整理守卫",
+    "description": "整理剧集出现一季只入库一集、集号缺失或跨集同名覆盖时安装：补全集号并在覆盖前拦截跨集覆盖，不改不删源文件。",
+    "labels": "整理,工具",
+    "version": "1.1.0",
+    "icon": "https://raw.githubusercontent.com/WilsonBryanz/MoviePilot-Plugins/main/icons/TransferGuard.png",
+    "author": "WilsonBryanz",
+    "level": 1,
+    "v3": true,
+    "release": true,
+    "system_version": ">=3.1.6,<4",
+    "plugin_readme": "https://github.com/WilsonBryanz/MoviePilot-Plugins/blob/main/plugins.v2/transferguard/README.md",
+    "history": {
+      "1.1.0": "拦截覆盖时写入 reason，界面能看到具体原因；补集号改为用用户模板重渲染并保留原目录结构；集号统一为 S01E05 格式；覆盖判定同时比较季号；决策日志按大小轮转",
+      "1.0.0": "首个版本：集号解析补文件名 + 同名覆盖拦截"
+    }
+  }
+}

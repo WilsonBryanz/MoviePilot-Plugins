@@ -1,0 +1,307 @@
+import os
+import re
+import subprocess
+from collections import OrderedDict
+from typing import Any, Dict, List, Optional, Tuple
+
+from app.plugins import _PluginBase
+from app.schemas.event import TransferRenameBuildEventData
+from app.schemas.types import ChainEventType
+from app.sdk.events import Event, eventmanager
+from app.sdk.logging import logger
+
+# ffprobe 结果缓存上限（按路径缓存，防止长期运行内存无界增长）
+_CACHE_MAX = 2048
+
+
+class VideoFormatProbe(_PluginBase):
+    """
+    分辨率探测插件
+
+    整理重命名时，如果源文件名里没有分辨率（如 s01e01.mp4 / 希望(2026).mkv），
+    核心的 videoFormat 字段为空，重命名结果也就不带分辨率。
+    本插件在 TransferRenameBuild 事件里用 ffprobe 读取源文件真实分辨率，
+    写入 rename_dict["videoFormat"]，由宿主自己渲染文件名。
+
+    设计要点：
+      · 只用 TransferRenameBuild（渲染前、只写字段），不在 TransferRename 里重渲染
+        —— 否则会冲掉前序插件（如整理守卫补的集号、SmartRename 的词替换）的改写。
+      · 任何异常都不抛出，直接放行，绝不阻断正常整理流程。
+    """
+
+    # 插件名称
+    plugin_name = "分辨率探测"
+    # 插件描述
+    plugin_desc = "文件名不带分辨率、入库后也不带 1080p/2160p 时安装：用 ffprobe 读真实宽高，写入重命名模板的 videoFormat（模板需引用）。"
+    # 插件图标
+    plugin_icon = "https://raw.githubusercontent.com/WilsonBryanz/MoviePilot-Plugins/main/icons/VideoFormatProbe.png"
+    # 插件版本
+    plugin_version = "1.1.0"
+    # 插件作者
+    plugin_author = "WilsonBryanz"
+    # 作者主页
+    author_url = "https://github.com/WilsonBryanz"
+    # 插件配置项ID前缀
+    plugin_config_prefix = "videoformatprobe_"
+    # 可使用的用户级别
+    auth_level = 1
+
+    # 私有属性
+    _enabled: bool = False
+    _timeout: int = 20
+    _overwrite_existing: bool = False
+    _ffprobe_path: str = "ffprobe"
+    _cache_size: int = 512
+    _cache: "OrderedDict[str, str]" = OrderedDict()
+
+    def init_plugin(self, config: dict = None):
+        if not config:
+            self._enabled = False
+            return
+        self._enabled = bool(config.get("enabled"))
+        try:
+            self._timeout = max(1, int(config.get("timeout") or 20))
+        except (TypeError, ValueError):
+            self._timeout = 20
+        try:
+            self._cache_size = max(0, int(config.get("cache_size") if config.get("cache_size") is not None else 512))
+        except (TypeError, ValueError):
+            self._cache_size = 512
+        self._overwrite_existing = bool(config.get("overwrite_existing"))
+        self._ffprobe_path = str(config.get("ffprobe_path") or "ffprobe").strip() or "ffprobe"
+        self._cache.clear()
+        if self._enabled:
+            logger.info(
+                "分辨率探测已启用（ffprobe=%s，超时 %ss，覆盖已有分辨率=%s，缓存上限 %s 条）"
+                % (self._ffprobe_path, self._timeout, self._overwrite_existing, self._cache_size)
+            )
+
+    def get_state(self) -> bool:
+        return self._enabled
+
+    @staticmethod
+    def get_command() -> List[Dict[str, Any]]:
+        return []
+
+    def get_api(self) -> List[Dict[str, Any]]:
+        return []
+
+    def get_form(self) -> Tuple[List[dict], Dict[str, Any]]:
+        return [
+            {
+                "component": "VForm",
+                "content": [
+                    {
+                        "component": "VRow",
+                        "content": [
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 6},
+                                "content": [
+                                    {
+                                        "component": "VSwitch",
+                                        "props": {
+                                            "model": "enabled",
+                                            "label": "启用插件",
+                                            "hint": "开启后，整理重命名时会自动探测源文件分辨率",
+                                            "persistent-hint": True,
+                                        },
+                                    }
+                                ],
+                            },
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 6},
+                                "content": [
+                                    {
+                                        "component": "VSwitch",
+                                        "props": {
+                                            "model": "overwrite_existing",
+                                            "label": "覆盖文件名里已有的分辨率",
+                                            "hint": "关闭时只在文件名没有分辨率时才探测（推荐）",
+                                            "persistent-hint": True,
+                                        },
+                                    }
+                                ],
+                            },
+                        ],
+                    },
+                    {
+                        "component": "VRow",
+                        "content": [
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 6},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "timeout",
+                                            "label": "ffprobe 超时（秒）",
+                                            "type": "number",
+                                            "hint": "云盘挂载上单文件约 1 秒；超时即放弃本次探测（整理线程是串行的，别设太大）",
+                                            "persistent-hint": True,
+                                        },
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                    {
+                        "component": "VRow",
+                        "content": [
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 6},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "ffprobe_path",
+                                            "label": "ffprobe 路径",
+                                            "hint": "默认 ffprobe，走容器 PATH；自编译 ffmpeg 时填绝对路径",
+                                            "persistent-hint": True,
+                                        },
+                                    }
+                                ],
+                            },
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 6},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "cache_size",
+                                            "label": "缓存条数",
+                                            "type": "number",
+                                            "hint": "按路径缓存探测结果，0 = 不缓存",
+                                            "persistent-hint": True,
+                                        },
+                                    }
+                                ],
+                            },
+                        ],
+                    },
+                ],
+            }
+        ], {"enabled": False, "timeout": 20, "overwrite_existing": False,
+            "ffprobe_path": "ffprobe", "cache_size": 512}
+
+    def get_page(self) -> List[dict]:
+        return []
+
+    def stop_service(self):
+        self._enabled = False
+        self._cache.clear()
+
+    # ------------------------------------------------------------------ 事件
+
+    @eventmanager.register(ChainEventType.TransferRenameBuild)
+    def handle_transfer_rename_build(self, event: Event):
+        """
+        整理重命名「渲染前」事件：只把 videoFormat 写进 rename_dict。
+
+        宿主随后自己渲染模板，因此不会覆盖任何前序插件的字符串改写。
+        """
+        try:
+            if not self._enabled or not event or not event.event_data:
+                return
+
+            event_data = event.event_data
+            if not isinstance(event_data, TransferRenameBuildEventData):
+                return
+
+            rename_dict = event_data.rename_dict
+            if rename_dict is None:
+                return
+
+            existing = rename_dict.get("videoFormat")
+            if existing and not self._overwrite_existing:
+                return
+
+            source_path = event_data.source_path
+            if not source_path:
+                return
+
+            pix = self._probe_resolution(str(source_path))
+            if not pix or pix == existing:
+                return
+
+            rename_dict["videoFormat"] = pix
+            logger.info(f"分辨率探测：{os.path.basename(str(source_path))} → {pix}")
+
+        except Exception as e:
+            logger.error(f"分辨率探测插件处理失败（已放行原流程）: {type(e).__name__}: {e}")
+
+    # ---------------------------------------------------------------- 探测
+
+    def _probe_resolution(self, path: str) -> Optional[str]:
+        """用 ffprobe 读宽高，返回 2160p/1080p/720p/480p，失败返回 None"""
+        cache = self._cache
+        if not isinstance(cache, OrderedDict):
+            cache = self._cache = OrderedDict(cache or {})
+        if self._cache_size > 0 and path in cache:
+            cache.move_to_end(path)
+            return cache[path]
+
+        try:
+            proc = subprocess.run(
+                [
+                    self._ffprobe_path, "-v", "error",
+                    "-select_streams", "v:0",
+                    "-show_entries", "stream=width,height",
+                    "-of", "csv=p=0",
+                    path,
+                ],
+                capture_output=True, text=True, timeout=self._timeout,
+            )
+            if proc.returncode != 0:
+                logger.debug(f"ffprobe 失败（{proc.returncode}）: {path} | {str(proc.stderr)[:120]}")
+                return None
+
+            out = (proc.stdout or "").strip().splitlines()
+            if not out:
+                return None
+
+            # csv 输出形如 "3840,2160"
+            m = re.match(r"\s*(\d+)\s*,\s*(\d+)", out[0])
+            if not m:
+                return None
+            width, height = int(m.group(1)), int(m.group(2))
+
+            pix = self._classify(width, height)
+            if pix:
+                if self._cache_size > 0:
+                    cache[path] = pix
+                    cache.move_to_end(path)
+                    while len(cache) > self._cache_size:
+                        cache.popitem(last=False)
+            return pix
+
+        except subprocess.TimeoutExpired:
+            logger.warning(f"ffprobe 超时（{self._timeout}s），跳过: {path}")
+            return None
+        except FileNotFoundError:
+            logger.error("ffprobe 不存在（%s），分辨率探测无法工作；请检查插件配置里的 ffprobe 路径" % self._ffprobe_path)
+            self._enabled = False
+            return None
+        except Exception as e:
+            logger.debug(f"探测异常: {type(e).__name__}: {e}")
+            return None
+
+    @staticmethod
+    def _classify(width: int, height: int) -> Optional[str]:
+        """
+        按宽度为主、高度为辅判定分辨率档位。
+        以宽度为主是为了兼容上下裁边的宽银幕片源（如 3840x1640、1920x800）。
+        """
+        if width <= 0 or height <= 0:
+            return None
+        if width >= 3200 or height >= 1800:
+            return "2160p"
+        if width >= 1700 or height >= 900:
+            return "1080p"
+        if width >= 1100 or height >= 600:
+            return "720p"
+        return "480p"

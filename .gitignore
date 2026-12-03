@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 插件运行期产物（含源文件完整路径/片名，绝不入库）
+decisions.log
+decisions.log.*
+*.log
+
+# 构建与发布产物（Release 资产是上传产物，不是源码）
+dist/
+build/
+*.zip
+
+# 本地配置与密钥
+.env
+.env.*
+*.db
+data/
+
+# 编辑器与系统
+.DS_Store
+.idea/
+.vscode/

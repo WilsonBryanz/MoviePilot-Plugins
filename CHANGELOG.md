@@ -1,0 +1,41 @@
+# Changelog
+
+## 仓库首次公开（v1.1.0）
+
+- 许可证采用 **GPL-3.0-only**：插件以 `from app.plugins import _PluginBase` 在主程序进程内运行，与 GPL-3.0 的 MoviePilot 构成单一组合作品。
+- 市场结构：根 `package.v2.json`（索引）+ `plugins.v2/<插件ID小写>/`（代码与详情页）。`plugins.v2/<id>/README.md` 就是插件市场详情页正文。
+- 兼容范围声明为 `>=3.1.6,<4`。依据（已核对源码，非推测）：v3.1.6 的 `app/modules/filemanager/transhandler.py:2041` 已构造并发出 `TransferRenameBuild` 事件；`TransferRenameEventData` / `TransferRenameBuildEventData` / `TransferOverwriteCheckEventData` 三个类的字段在 v3.1.6 与 v3.3.0 逐字一致（含 `reason`）。
+- 文档与代码对齐：市场描述与插件类 `plugin_desc` 为同一句；整理守卫的「集号识别规则」「排除规则」两个配置补入说明；决策日志上限 8 MB 为固定值，不开放配置。
+- 新增 `scripts/verify-plugin-repo.py`（静态契约校验）、`scripts/preflight.py`（发布前八组检查）、`.github/workflows/preflight.yml`（CI 闸门）。
+
+## VideoFormatProbe 1.1.0 — 2026-12-03
+
+- **改用 `transfer.rename.build`**：在渲染前只写 `rename_dict["videoFormat"]`，不再自己重渲染模板。
+  修掉旧实现的两个问题：① 会冲掉 SmartRename 一类插件对文件名的改写；② 模板不引用 `videoFormat` 时静默无效。
+- 新增配置：`ffprobe_path`（ffprobe 路径）、`cache_size`（缓存条数，0 = 不缓存）。
+- 缓存改为有上限的 LRU，旧版是无界 dict（长时间运行会一直涨）。
+- ffprobe 路径可配置（自编译 ffmpeg 时不依赖容器 PATH）。
+
+## TransferGuard 1.1.0 — 2026-12-03
+
+- **拦截覆盖时写入 `reason`**：界面提示从「插件决定不覆盖已有文件」变成具体原因（如「源是 S01E05，目标是 S01E02，不是同一集」）。
+- **补集号改为用用户模板重渲染**：旧版硬编码 `Season %02d` 目录和 `SxxExx` 文件名，会覆盖用户自定义的目录结构与命名顺序；新版沿用 `template_string`，保留既有目录结构，模板里没有集号字段时才退化为插入集号。
+- 集号格式从 `S01E005` 修正为 `S01E05`（与 MoviePilot / Emby 惯例一致，100+ 集仍是三位）。
+- 决策日志按大小轮转（默认 8 MB → `.1`），避免长期运行写满磁盘。
+- 去掉未使用的导入。
+
+## 兼容性说明（v1.1.0）
+
+- 已在 MoviePilot **v3.3.0** 源码上逐字段核对事件契约：
+  `TransferRenameEventData`（`rename_dict` / `render_str` / `source_path` / `updated_str` / `updated` / `source`）、
+  `TransferRenameBuildEventData`（`rename_dict` / `source_path`）、
+  `TransferOverwriteCheckEventData`（`fileitem` / `target_item` / `target_path` / `overwrite` / `reason`）全部一致。
+- 验证方式与结果（均为真实执行）：
+  - 12 条离线桩用例：4 档分辨率（含 `3840x1640` 裁边 4K）、已有分辨率不覆盖、文件不存在放行、模板补集号、已含集号不改写、电影放行、两种拦截、同集放行。
+  - 14 条真实契约用例：在 MoviePilot v3.3.0 容器内（Python 3.14.7）用镜像自带的 `app.schemas.event` 事件类驱动，全部通过。
+- 已在运行中的 v3.3.0 实例上部署验证：两插件均 `state=True`、版本 1.1.0，启动日志无异常。
+
+## VideoFormatProbe 1.0.0 / TransferGuard 1.0.0 — 初始版本
+
+- VideoFormatProbe：ffprobe 探宽高，按宽度判档，注入 `videoFormat`。
+- TransferGuard：解析集号补文件名 + 拦截不同集覆盖 + 决策日志。

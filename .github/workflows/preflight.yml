@@ -1,0 +1,33 @@
+name: preflight
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # 离线用例会用 ffprobe 现造样本，所以需要 ffmpeg
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install test deps
+        run: python -m pip install --upgrade pip jinja2 pyyaml
+
+      - name: Static contract check
+        run: python scripts/verify-plugin-repo.py .
+
+      - name: Preflight gate (offline)
+        run: python scripts/preflight.py . --skip-net
+
+      - name: Offline event tests
+        run: python tests/offline_test.py
