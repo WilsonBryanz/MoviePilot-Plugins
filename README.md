@@ -129,8 +129,8 @@ https://github.com/WilsonBryanz/MoviePilot-Plugins
 | 修正目标文件名 | 开 | 目标名缺集号时用模板重渲染 |
 | 拦截同名覆盖 | 开 | 关闭后只剩补集号功能 |
 | 记录决策日志 | 开 | 写 `decisions.log`（JSONL） |
-| 集号识别规则 | 内置 9 条 | JSON 数组，每条 `{name, regex, season, episode}` |
-| 排除规则 | 内置 10 条 | JSON 正则数组：`sample`/`trailer`/`预告`/`花絮`/`.exe`/`.rar`/`.nfo`/`.txt`/`.jpg`/`.png`；命中只影响**补集号**这一步（不参与覆盖判定） |
+| 集号识别规则库（JSON 数组） | 内置 9 条 | JSON 数组，每条 `{name, regex, season, episode}` |
+| 垃圾文件规则（JSON 数组，正则） | 内置 10 条 | `sample`/`trailer`/`预告`/`花絮`/`.exe`/`.rar`/`.nfo`/`.txt`/`.jpg`/`.png`；命中只影响**补集号**这一步（不参与覆盖判定） |
 
 决策日志上限固定 **8 MB**，超过后轮转为 `decisions.log.1`（单文件覆盖），当前版本不开放配置。
 

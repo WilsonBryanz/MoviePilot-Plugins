@@ -64,7 +64,9 @@ class VideoFormatProbe(_PluginBase):
         except (TypeError, ValueError):
             self._timeout = 20
         try:
-            self._cache_size = max(0, int(config.get("cache_size") if config.get("cache_size") is not None else 512))
+            _raw = int(config.get("cache_size") if config.get("cache_size") is not None else 512)
+            # 硬上限 _CACHE_MAX：防止误填超大值导致内存无界增长
+            self._cache_size = min(_CACHE_MAX, max(0, _raw))
         except (TypeError, ValueError):
             self._cache_size = 512
         self._overwrite_existing = bool(config.get("overwrite_existing"))

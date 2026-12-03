@@ -13,7 +13,7 @@
 - **改用 `transfer.rename.build`**：在渲染前只写 `rename_dict["videoFormat"]`，不再自己重渲染模板。
   修掉旧实现的两个问题：① 会冲掉 SmartRename 一类插件对文件名的改写；② 模板不引用 `videoFormat` 时静默无效。
 - 新增配置：`ffprobe_path`（ffprobe 路径）、`cache_size`（缓存条数，0 = 不缓存）。
-- 缓存改为有上限的 LRU，旧版是无界 dict（长时间运行会一直涨）。
+- 缓存改为有上限的 LRU，旧版是无界 dict（长时间运行会一直涨）。`cache_size` 除按配置生效外还有硬上限 2048 条（`_CACHE_MAX`），防止误填超大值导致内存无界增长。
 - ffprobe 路径可配置（自编译 ffmpeg 时不依赖容器 PATH）。
 
 ## TransferGuard 1.1.0 — 2026-12-03

@@ -233,6 +233,18 @@ def main():
     eventmanager.send_event(ChainEventType.TransferRenameBuild, ed)
     results.append(("VFP 文件不存在时放行", ed.rename_dict.get("videoFormat") == "", repr(ed.rename_dict.get("videoFormat"))))
 
+    # cache_size 硬上限钳制（防止误填超大值导致内存无界增长）
+    expect_clamp = {"999999": 2048, "5000": 2048, "512": 512, "100": 100, "0": 0, "-5": 0, "abc": 512}
+    for raw, exp in expect_clamp.items():
+        q = VFP.__new__(VFP)
+        q.init_plugin(config={"enabled": True, "cache_size": raw})
+        results.append(("VFP cache_size=%s 钳制" % raw, q._cache_size == exp,
+                        "%s (期望 %s)" % (q._cache_size, exp)))
+    # None → 默认 512
+    q = VFP.__new__(VFP)
+    q.init_plugin(config={"enabled": True})
+    results.append(("VFP cache_size 缺省", q._cache_size == 512, "%s (期望 512)" % q._cache_size))
+
     # ---------------- TransferGuard
     TG = load_plugin("transferguard", "TransferGuard")
     _tg_mod = sys.modules["plug_transferguard"]
